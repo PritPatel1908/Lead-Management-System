@@ -443,6 +443,13 @@ class ProductLocation(models.Model):
 class LeadBillingProduct(models.Model):
 	lead_billing = models.ForeignKey('LeadBilling', on_delete=models.CASCADE, related_name='products')
 	product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='lead_billing_links')
+	is_peremp_wise_amount = models.BooleanField(default=False)
+	emp_count = models.PositiveIntegerField(null=True, blank=True)
+	peremp_amount = models.PositiveIntegerField(null=True, blank=True)
+	another_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+	amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+	bill_type = models.CharField(max_length=20, choices=LeadBilling.BILL_TYPE_CHOICES, default=LeadBilling.BILL_TYPE_ONE_TIME)
+	custome_month = models.PositiveIntegerField(null=True, blank=True)
 
 	class Meta:
 		db_table = 'lead_billing_product'

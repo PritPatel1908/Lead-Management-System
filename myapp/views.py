@@ -6,7 +6,9 @@ from django.utils.html import escape
 from django.utils.encoding import smart_str
 import csv
 import io
+import json
 from django.contrib.auth import get_user_model, authenticate, login
+from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_protect
 from django.conf import settings
 from .forms import LocationForm, CompanyForm, PartnerForm, LeadForm, UserRegistrationForm, EditUserForm, ProductForm
@@ -419,13 +421,54 @@ def _save_lead_billing_from_post(lead, post):
 					if selected_ids:
 						# validate product ids
 						valid_ids = list(Product.objects.filter(id__in=selected_ids).values_list('id', flat=True))
-						# current linked product ids
-						cur_ids = list(LeadBillingProduct.objects.filter(lead_billing=obj).values_list('product_id', flat=True))
-						to_add = set(valid_ids) - set(cur_ids)
-						to_remove = set(cur_ids) - set(valid_ids)
-						for pid in to_add:
+						# current linked product rows
+						existing_rows = {row.product_id: row for row in LeadBillingProduct.objects.filter(lead_billing=obj)}
+						to_remove = set(existing_rows.keys()) - set(valid_ids)
+						for pid in valid_ids:
 							try:
-								LeadBillingProduct.objects.create(lead_billing=obj, product_id=pid)
+								def _parse_int(v):
+									if v in (None, ''):
+										return None
+									try:
+										return int(str(v).strip())
+									except Exception:
+										return None
+								def _parse_decimal(v):
+									if v in (None, ''):
+										return None
+									try:
+										from decimal import Decimal
+										return Decimal(str(v).strip())
+									except Exception:
+										return None
+								def _parse_bool(v):
+									if v is None:
+										return False
+									try:
+										return str(v).strip().lower() in ('1', 'true', 'on', 'yes')
+									except Exception:
+										return False
+								prefix = f'product_{pid}_'
+								product_data = {
+									'is_peremp_wise_amount': _parse_bool(post.get(prefix + 'is_peremp_wise')),
+									'emp_count': _parse_int(post.get(prefix + 'emp_count')),
+									'peremp_amount': _parse_int(post.get(prefix + 'peremp_amount')),
+									'another_amount': _parse_decimal(post.get(prefix + 'another_amount')),
+									'amount': _parse_decimal(post.get(prefix + 'amount')),
+									'bill_type': (post.get(prefix + 'bill_type') or '').strip(),
+									'custome_month': _parse_int(post.get(prefix + 'custome_month')),
+								}
+								row = existing_rows.get(pid)
+								if row:
+									changed = False
+									for field in ('is_peremp_wise_amount','emp_count','peremp_amount','another_amount','amount','bill_type','custome_month'):
+										if getattr(row, field, None) != product_data.get(field):
+											changed = True
+										setattr(row, field, product_data.get(field))
+									if changed:
+										row.save()
+								else:
+									LeadBillingProduct.objects.create(lead_billing=obj, product_id=pid, **product_data)
 							except Exception:
 								pass
 						if to_remove:
@@ -1543,6 +1586,9 @@ def add_lead(request):
 	selected_products = []
 	selected_products_software = []
 	selected_products_hardware = []
+	selected_product_data = {}
+	selected_product_data_software = {}
+	selected_product_data_hardware = {}
 	# billing frequency selections
 	selected_bill_type = ''
 	selected_custome_month = None
@@ -1614,6 +1660,21 @@ def add_lead(request):
 						selected_custome_month = int(request.POST.get('custome_month'))
 					except Exception:
 						selected_custome_month = None
+				from decimal import Decimal
+				def _parse_int(v):
+					if v in (None, ''):
+						return None
+					try:
+						return int(str(v).strip())
+					except Exception:
+						return None
+				def _parse_decimal(v):
+					if v in (None, ''):
+						return None
+					try:
+						return Decimal(str(v).strip())
+					except Exception:
+						return None
 				if request.POST.get('bill_type_software') is not None:
 					selected_bill_type_software = (request.POST.get('bill_type_software') or '').strip()
 				if request.POST.get('custome_month_software') is not None:
@@ -1803,6 +1864,10 @@ def add_lead(request):
 		'selected_products': selected_products,
 		'selected_products_software': selected_products_software,
 		'selected_products_hardware': selected_products_hardware,
+		# product-specific billing data (keyed by product id)
+		'selected_product_data': selected_product_data,
+		'selected_product_data_software': selected_product_data_software,
+		'selected_product_data_hardware': selected_product_data_hardware,
 		'partner_relations': Partner.RELATION_CHOICES,
 		'partner_status_choices': Partner.STATUS_CHOICES,
 	})

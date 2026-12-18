@@ -78,6 +78,9 @@
                       <form id="login-form" method="post" action="{% url 'login' %}">
                         {% csrf_token %}
                         <input type="hidden" name="next" value="{{ next|default:'' }}" />
+                        {% if form.non_field_errors %}
+                          <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>
+                        {% endif %}
                         <div class="mb-3"><label class="form-label" for="card-email">Email or Username</label><input class="form-control" id="card-email" type="text" name="username" /></div>
                         <div class="mb-3">
                           <div class="d-flex justify-content-between"><label class="form-label" for="card-password">Password</label></div><input class="form-control" id="card-password" type="password" name="password" />
@@ -214,19 +217,32 @@
           if (submitBtn) submitBtn.disabled = true;
           const data = new FormData(form);
           const url = "{% url 'ajax_login' %}";
+          const csrfToken = data.get('csrfmiddlewaretoken') || getCookie('csrftoken') || '';
           try {
             const resp = await fetch(url, {
               method: 'POST',
               headers: {
                 'X-Requested-With': 'XMLHttpRequest',
-                'X-CSRFToken': getCookie('csrftoken') || ''
+                'X-CSRFToken': csrfToken
               },
               body: data,
               credentials: 'same-origin'
             });
             const isJson = resp.headers.get('content-type') && resp.headers.get('content-type').indexOf('application/json') !== -1;
-            const json = isJson ? await resp.json() : null;
-            if (resp.ok && json && json.success) {
+            if (resp.status === 403 && !isJson) {
+              Swal.fire({
+                icon: 'error',
+                title: 'Cookies required',
+                text: 'This browser did not send the security cookie. Enable cookies for this site, reload the page, and try again.'
+              });
+              return;
+            }
+            if (!isJson) {
+              HTMLFormElement.prototype.submit.call(form);
+              return;
+            }
+            const json = await resp.json();
+            if (resp.ok && json.success) {
               // Redirect on success
               window.location = json.next || "{% url 'dashboard' %}";
             } else {
@@ -234,7 +250,7 @@
               Swal.fire({icon: 'error', title: 'Login failed', text: msg});
             }
           } catch (err) {
-            Swal.fire({icon: 'error', title: 'Network error', text: String(err)});
+            HTMLFormElement.prototype.submit.call(form);
           } finally {
             if (submitBtn) submitBtn.disabled = false;
           }
